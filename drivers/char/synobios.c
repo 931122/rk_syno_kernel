@@ -211,7 +211,12 @@ static int synobios_read_thermal_zone(const char *name, int fallback)
 
 static int synobios_read_cpu_temp(void)
 {
-	return synobios_read_thermal_zone("cpu-thermal", 40);
+	int temp = synobios_read_thermal_zone("cpu-thermal", -1);
+
+	if (temp < 0)
+		temp = synobios_read_thermal_zone("soc-thermal", 40);
+
+	return temp;
 }
 
 static int synobios_read_sys_temp(void)
@@ -285,6 +290,7 @@ static bool synobios_is_soc_compatible(const char *compatible)
 static bool synobios_get_root_compatible(const char **compatible)
 {
 	const char *first = NULL;
+	const char *soc_compat = NULL;
 	const char *compat;
 	int count;
 	int i;
@@ -303,10 +309,13 @@ static bool synobios_get_root_compatible(const char **compatible)
 
 		if (!first)
 			first = compat;
-		if (synobios_is_soc_compatible(compat)) {
-			*compatible = compat;
-			return true;
-		}
+		if (synobios_is_soc_compatible(compat))
+			soc_compat = compat;
+	}
+
+	if (soc_compat) {
+		*compatible = soc_compat;
+		return true;
 	}
 
 	if (!first)

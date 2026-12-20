@@ -12,10 +12,12 @@
 int syno_rtd_get_temperature(void)
 {
 	static const char * const zone_names[] = {
+		"cpu-thermal",
+		"soc-thermal",
 		"cpu",
 		"cpu_thermal",
-		"soc-thermal",
 		"soc_thermal",
+		"gpu-thermal",
 		"gpu",
 	};
 	struct thermal_zone_device *tz;

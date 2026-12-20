@@ -1634,9 +1634,14 @@ END:
 u32
 syno_pmp_ports_num(struct ata_port *ap)
 {
-	u32 ret;
+	u32 ret = 1;
+
+	if (!ap || !ap->link.device)
+		return ret;
 
 	ret = sata_pmp_gscr_ports(ap->link.device->gscr);
+	if (!ret)
+		ret = 1;
 	if (syno_is_synology_pm(ap)) {
 		if (syno_pm_is_synology_9705(ap)) {
 			/* it would read 6 ports from GSCR,

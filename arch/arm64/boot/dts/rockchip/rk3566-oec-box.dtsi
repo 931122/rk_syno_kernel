@@ -92,7 +92,8 @@
 };
 
 &combphy2_psq {
-	rockchip,enable-ssc;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sata_pm_reset>;
 	status = "okay";
 };
 

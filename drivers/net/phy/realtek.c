@@ -280,10 +280,12 @@ static int rtl8211f_config_init(struct phy_device *phydev)
 
 	ret = of_property_read_u32(dev->of_node, "realtek,led-data", &led_data);
 	if (!ret) {
-		phy_write(phydev, RTL821x_PAGE_SELECT, 0xd04);
-		phy_write(phydev, RTL8211F_LCR, led_data);
-		phy_write(phydev, RTL8211F_EEELCR, 0x0);
-		phy_write(phydev, RTL821x_PAGE_SELECT, 0x0);
+		ret = phy_write_paged(phydev, 0xd04, RTL8211F_LCR, led_data);
+		if (ret < 0)
+			return ret;
+		ret = phy_write_paged(phydev, 0xd04, RTL8211F_EEELCR, 0x0);
+		if (ret < 0)
+			return ret;
 	}
 
 	if (priv) {
@@ -295,7 +297,7 @@ static int rtl8211f_config_init(struct phy_device *phydev)
 		}
 	}
 
-	return genphy_soft_reset(phydev);
+	return 0;
 }
 
 static int rtl821x_resume(struct phy_device *phydev)

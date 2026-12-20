@@ -17,6 +17,7 @@
 #include <linux/ioport.h>
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
+#include <linux/mutex.h>
 #include <linux/init.h>
 #include <linux/mount.h>
 #include <linux/mtd/mtd.h>
@@ -52,6 +53,7 @@ MODULE_PARM_DESC(syno_rd_upgrade_dev, "Block device for mirrored Synology rd.gz 
 
 // We could store these in the mtd structure, but we only support 1 device..
 static struct mtd_info *mtd_info;
+static DEFINE_MUTEX(syno_rdup_lock);
 static u32 syno_rdup_image_size;
 
 struct syno_rdup_header {
@@ -65,11 +67,13 @@ struct syno_rdup_header {
 };
 
 extern char gszSerialNum[32];
+extern char gszCustomSerialNum[32];
 extern unsigned char grgbLanMac[][16];
 
 static void fill_syno_vendor(void *vendor_base)
 {
 	unsigned char *ptr = (unsigned char *)vendor_base;
+	const char *custom_sn = gszCustomSerialNum[0] ? gszCustomSerialNum : gszSerialNum;
 	char sn_buf[64] = {0};
 	unsigned int sum = 0;
 	unsigned char uchar_sum = 0;
@@ -100,8 +104,8 @@ static void fill_syno_vendor(void *vendor_base)
 
 	// 3. Custom SN (32 bytes, offset 48)
 	memset(ptr + 48, 0, 32);
-	if (strlen(gszSerialNum) > 0) {
-		strncpy(ptr + 48, gszSerialNum, 30);
+	if (strlen(custom_sn) > 0) {
+		strncpy(ptr + 48, custom_sn, 30);
 		uchar_sum = 0;
 		for (i = 0; i < 31; i++) {
 			uchar_sum += ptr[48 + i];
@@ -300,10 +304,14 @@ static int syno_rdup_bdev_write(struct block_device *bdev, loff_t to,
 				const u_char *buf, size_t len)
 {
 	struct address_space *mapping = bdev->bd_inode->i_mapping;
+	loff_t bdev_size = i_size_read(bdev->bd_inode);
 	struct page *page;
 	pgoff_t index = to >> PAGE_SHIFT;
 	size_t offset = to & (PAGE_SIZE - 1);
 	size_t cpylen;
+
+	if (to < 0 || to > bdev_size || len > (size_t)(bdev_size - to))
+		return -ENOSPC;
 
 	while (len) {
 		cpylen = min_t(size_t, len, PAGE_SIZE - offset);
@@ -383,10 +391,12 @@ static void syno_msys_mirror_rd_write(loff_t to, size_t len, const u_char *buf)
 	if (!syno_msys_rd_write_range(to, len, &pos, &mirror_len, &buf_off))
 		return;
 
+	mutex_lock(&syno_rdup_lock);
 	ret = syno_rdup_open_bdev(&bdev);
 	if (ret) {
 		pr_warn_ratelimited("mtdram: failed to open rd upgrade block device %s: %d\n",
 				    syno_rd_upgrade_dev, ret);
+		mutex_unlock(&syno_rdup_lock);
 		return;
 	}
 
@@ -414,6 +424,7 @@ static void syno_msys_mirror_rd_write(loff_t to, size_t len, const u_char *buf)
 
 out_put:
 	blkdev_put(bdev, FMODE_READ | FMODE_WRITE);
+	mutex_unlock(&syno_rdup_lock);
 }
 
 static void ram_sync(struct mtd_info *mtd)
@@ -421,17 +432,23 @@ static void ram_sync(struct mtd_info *mtd)
 	struct block_device *bdev;
 	int ret;
 
-	if (!syno_rdup_image_size)
+	mutex_lock(&syno_rdup_lock);
+	if (!syno_rdup_image_size) {
+		mutex_unlock(&syno_rdup_lock);
 		return;
+	}
 
 	ret = syno_rdup_open_bdev(&bdev);
-	if (ret)
+	if (ret) {
+		mutex_unlock(&syno_rdup_lock);
 		return;
+	}
 
 	syno_rdup_update_size(bdev, syno_rdup_image_size);
 	syno_rdup_update_flags(bdev, SYNO_RDUP_FLAG_COMPLETE);
 	sync_blockdev(bdev);
 	blkdev_put(bdev, FMODE_READ | FMODE_WRITE);
+	mutex_unlock(&syno_rdup_lock);
 }
 
 static int ram_write(struct mtd_info *mtd, loff_t to, size_t len,
