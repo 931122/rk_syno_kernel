@@ -125,7 +125,7 @@
 		compatible = "pwm-regulator";
 		pwms = <&pwm1 0 5000 1>;
 		regulator-name = "vdd_logic";
-		regulator-min-microvolt = <800000>;
+		regulator-min-microvolt = <900000>;
 		regulator-max-microvolt = <1100000>;
 		regulator-init-microvolt = <950000>;
 		regulator-always-on;
@@ -142,20 +142,7 @@
 };
 
 &cpu0 {
-	clocks = <&cru ARMCLK>;
 	cpu-supply = <&vdd_cpu>;
-};
-
-&cpu1 {
-	clocks = <&cru ARMCLK>;
-};
-
-&cpu2 {
-	clocks = <&cru ARMCLK>;
-};
-
-&cpu3 {
-	clocks = <&cru ARMCLK>;
 };
 
 &cpu0_opp_table {
@@ -219,8 +206,7 @@
 };
 
 &gpu {
-	clocks = <&cru CLK_GPU>;
-	clock-names = "clk_mali";
+	clock-names = "gpu", "bus";
 	mali-supply = <&vdd_fixed>;
 	status = "okay";
 };
@@ -316,7 +302,6 @@
 
 &rkvenc {
 	dynamic-power-coefficient = <200>;
-	venc-supply = <&vdd_logic>;
 	status = "okay";
 
 	power-model {

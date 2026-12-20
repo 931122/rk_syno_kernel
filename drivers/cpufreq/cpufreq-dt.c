@@ -23,6 +23,7 @@
 #include <linux/thermal.h>
 
 #include "cpufreq-dt.h"
+#include "rockchip-cpufreq.h"
 
 struct private_data {
 	struct list_head node;
@@ -59,7 +60,11 @@ static int set_target(struct cpufreq_policy *policy, unsigned int index)
 	struct private_data *priv = policy->driver_data;
 	unsigned long freq = policy->freq_table[index].frequency;
 
+#if IS_ENABLED(CONFIG_ARM_ROCKCHIP_CPUFREQ)
+	return rockchip_cpufreq_opp_set_rate(priv->cpu_dev, freq * 1000);
+#else
 	return dev_pm_opp_set_rate(priv->cpu_dev, freq * 1000);
+#endif
 }
 
 /*
@@ -137,6 +142,10 @@ static int cpufreq_init(struct cpufreq_policy *policy)
 	 */
 	if (!dev_pm_opp_of_cpumask_add_table(policy->cpus))
 		priv->have_static_opps = true;
+
+#if IS_ENABLED(CONFIG_ARM_ROCKCHIP_CPUFREQ)
+	rockchip_cpufreq_adjust_power_scale(cpu_dev);
+#endif
 
 	/*
 	 * But we need OPP table to function so if it is not there let's
