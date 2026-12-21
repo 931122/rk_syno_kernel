@@ -22,6 +22,7 @@ void init_heap_helper_buffer(struct heap_helper_buffer *buffer,
 	buffer->pagecount = 0;
 	buffer->pages = NULL;
 	INIT_LIST_HEAD(&buffer->attachments);
+	buffer->uncached = false;
 	buffer->free = free;
 }
 
@@ -40,9 +41,11 @@ struct dma_buf *heap_helper_export_dmabuf(struct heap_helper_buffer *buffer,
 
 static void *dma_heap_map_kernel(struct heap_helper_buffer *buffer)
 {
+	pgprot_t pgprot = buffer->uncached ? pgprot_writecombine(PAGE_KERNEL) :
+					     PAGE_KERNEL;
 	void *vaddr;
 
-	vaddr = vmap(buffer->pages, buffer->pagecount, VM_MAP, PAGE_KERNEL);
+	vaddr = vmap(buffer->pages, buffer->pagecount, VM_MAP, pgprot);
 	if (!vaddr)
 		return ERR_PTR(-ENOMEM);
 
@@ -87,6 +90,7 @@ struct dma_heaps_attachment {
 	struct device *dev;
 	struct sg_table table;
 	struct list_head list;
+	bool mapped;
 };
 
 static int dma_heap_attach(struct dma_buf *dmabuf,
@@ -111,6 +115,7 @@ static int dma_heap_attach(struct dma_buf *dmabuf,
 
 	a->dev = attachment->dev;
 	INIT_LIST_HEAD(&a->list);
+	a->mapped = false;
 
 	attachment->priv = a;
 
@@ -140,12 +145,19 @@ struct sg_table *dma_heap_map_dma_buf(struct dma_buf_attachment *attachment,
 				      enum dma_data_direction direction)
 {
 	struct dma_heaps_attachment *a = attachment->priv;
+	struct heap_helper_buffer *buffer = attachment->dmabuf->priv;
 	struct sg_table *table = &a->table;
+	unsigned long attrs = buffer->uncached ? DMA_ATTR_SKIP_CPU_SYNC : 0;
 	int ret;
 
-	ret = dma_map_sgtable(attachment->dev, table, direction, 0);
+	ret = dma_map_sgtable(attachment->dev, table, direction, attrs);
 	if (ret)
-		table = ERR_PTR(ret);
+		return ERR_PTR(ret);
+
+	mutex_lock(&buffer->lock);
+	a->mapped = true;
+	mutex_unlock(&buffer->lock);
+
 	return table;
 }
 
@@ -153,7 +165,15 @@ static void dma_heap_unmap_dma_buf(struct dma_buf_attachment *attachment,
 				   struct sg_table *table,
 				   enum dma_data_direction direction)
 {
-	dma_unmap_sgtable(attachment->dev, table, direction, 0);
+	struct dma_heaps_attachment *a = attachment->priv;
+	struct heap_helper_buffer *buffer = attachment->dmabuf->priv;
+	unsigned long attrs = buffer->uncached ? DMA_ATTR_SKIP_CPU_SYNC : 0;
+
+	mutex_lock(&buffer->lock);
+	a->mapped = false;
+	mutex_unlock(&buffer->lock);
+
+	dma_unmap_sgtable(attachment->dev, table, direction, attrs);
 }
 
 static vm_fault_t dma_heap_vm_fault(struct vm_fault *vmf)
@@ -161,7 +181,7 @@ static vm_fault_t dma_heap_vm_fault(struct vm_fault *vmf)
 	struct vm_area_struct *vma = vmf->vma;
 	struct heap_helper_buffer *buffer = vma->vm_private_data;
 
-	if (vmf->pgoff > buffer->pagecount)
+	if (vmf->pgoff >= buffer->pagecount)
 		return VM_FAULT_SIGBUS;
 
 	vmf->page = buffer->pages[vmf->pgoff];
@@ -180,6 +200,9 @@ static int dma_heap_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 
 	if ((vma->vm_flags & (VM_SHARED | VM_MAYSHARE)) == 0)
 		return -EINVAL;
+
+	if (buffer->uncached)
+		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 
 	vma->vm_ops = &dma_heap_vm_ops;
 	vma->vm_private_data = buffer;
@@ -201,14 +224,18 @@ static int dma_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 	struct dma_heaps_attachment *a;
 	int ret = 0;
 
+	if (buffer->uncached)
+		return 0;
+
 	mutex_lock(&buffer->lock);
 
 	if (buffer->vmap_cnt)
 		invalidate_kernel_vmap_range(buffer->vaddr, buffer->size);
 
 	list_for_each_entry(a, &buffer->attachments, list) {
-		dma_sync_sg_for_cpu(a->dev, a->table.sgl, a->table.nents,
-				    direction);
+		if (!a->mapped)
+			continue;
+		dma_sync_sgtable_for_cpu(a->dev, &a->table, direction);
 	}
 	mutex_unlock(&buffer->lock);
 
@@ -221,14 +248,20 @@ static int dma_heap_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 	struct heap_helper_buffer *buffer = dmabuf->priv;
 	struct dma_heaps_attachment *a;
 
+	if (buffer->uncached) {
+		dma_wmb();
+		return 0;
+	}
+
 	mutex_lock(&buffer->lock);
 
 	if (buffer->vmap_cnt)
 		flush_kernel_vmap_range(buffer->vaddr, buffer->size);
 
 	list_for_each_entry(a, &buffer->attachments, list) {
-		dma_sync_sg_for_device(a->dev, a->table.sgl, a->table.nents,
-				       direction);
+		if (!a->mapped)
+			continue;
+		dma_sync_sgtable_for_device(a->dev, &a->table, direction);
 	}
 	mutex_unlock(&buffer->lock);
 

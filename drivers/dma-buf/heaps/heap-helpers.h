@@ -39,6 +39,7 @@ struct heap_helper_buffer {
 	pgoff_t pagecount;
 	struct page **pages;
 	struct list_head attachments;
+	bool uncached;
 
 	void (*free)(struct heap_helper_buffer *buffer);
 };
