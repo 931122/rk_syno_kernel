@@ -258,7 +258,6 @@
 };
 
 &rk_rga {
-	clock-names = "aclk", "hclk", "sclk";
 	resets = <&cru SRST_RGA_CORE>, <&cru SRST_A_RGA>, <&cru SRST_H_RGA>;
 	reset-names = "core", "axi", "ahb";
 	status = "okay";

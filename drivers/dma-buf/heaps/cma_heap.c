@@ -24,6 +24,7 @@
 struct cma_heap {
 	struct dma_heap *heap;
 	struct cma *cma;
+	bool uncached;
 };
 
 static void cma_heap_free(struct heap_helper_buffer *buffer)
@@ -65,6 +66,7 @@ static int cma_heap_allocate(struct dma_heap *heap,
 	init_heap_helper_buffer(helper_buffer, cma_heap_free);
 	helper_buffer->heap = heap;
 	helper_buffer->size = len;
+	helper_buffer->uncached = cma_heap->uncached;
 
 	cma_pages = cma_alloc(cma_heap->cma, nr_pages, align, false);
 	if (!cma_pages)
@@ -105,6 +107,30 @@ static int cma_heap_allocate(struct dma_heap *heap,
 	for (pg = 0; pg < helper_buffer->pagecount; pg++)
 		helper_buffer->pages[pg] = &cma_pages[pg];
 
+	if (cma_heap->uncached) {
+		struct sg_table table;
+		struct device *dev = dma_heap_get_dev(heap);
+
+		ret = sg_alloc_table_from_pages(&table, helper_buffer->pages,
+						helper_buffer->pagecount, 0,
+						size, GFP_KERNEL);
+		if (ret)
+			goto free_pages;
+
+		/*
+		 * Clean and invalidate the linear-mapped pages after zeroing
+		 * so no dirty CPU cache lines remain before write-combine
+		 * mappings and DMA access.
+		 */
+		ret = dma_map_sgtable(dev, &table, DMA_BIDIRECTIONAL, 0);
+		if (ret) {
+			sg_free_table(&table);
+			goto free_pages;
+		}
+		dma_unmap_sgtable(dev, &table, DMA_BIDIRECTIONAL, 0);
+		sg_free_table(&table);
+	}
+
 	/* create the dmabuf */
 	dmabuf = heap_helper_export_dmabuf(helper_buffer, fd_flags);
 	if (IS_ERR(dmabuf)) {
@@ -137,7 +163,8 @@ static const struct dma_heap_ops cma_heap_ops = {
 	.allocate = cma_heap_allocate,
 };
 
-static int __add_cma_heap(struct cma *cma, void *data)
+static int __add_cma_heap_named(struct cma *cma, const char *name,
+				bool uncached, bool dma32)
 {
 	struct cma_heap *cma_heap;
 	struct dma_heap_export_info exp_info;
@@ -146,8 +173,9 @@ static int __add_cma_heap(struct cma *cma, void *data)
 	if (!cma_heap)
 		return -ENOMEM;
 	cma_heap->cma = cma;
+	cma_heap->uncached = uncached;
 
-	exp_info.name = cma_get_name(cma);
+	exp_info.name = name;
 	exp_info.ops = &cma_heap_ops;
 	exp_info.priv = cma_heap;
 
@@ -159,18 +187,53 @@ static int __add_cma_heap(struct cma *cma, void *data)
 		return ret;
 	}
 
+	dma_coerce_mask_and_coherent(dma_heap_get_dev(cma_heap->heap),
+				     dma32 ? DMA_BIT_MASK(32) : DMA_BIT_MASK(64));
+
 	return 0;
 }
 
 static int add_default_cma_heap(void)
 {
 	struct cma *default_cma = dev_get_cma_area(NULL);
+	const char *orig_name;
+	u64 cma_end;
+	bool below_4g;
 	int ret = 0;
 
-	if (default_cma)
-		ret = __add_cma_heap(default_cma, NULL);
+	if (!default_cma)
+		return 0;
 
-	return ret;
+	orig_name = cma_get_name(default_cma);
+	cma_end = (u64)cma_get_base(default_cma) + cma_get_size(default_cma);
+	below_4g = cma_end <= (1ULL << 32);
+
+	/* Keep the original CMA area name (e.g. "reserved") if distinct */
+	if (orig_name && strcmp(orig_name, "cma") != 0) {
+		ret = __add_cma_heap_named(default_cma, orig_name, false, false);
+		if (ret)
+			return ret;
+	}
+
+	ret = __add_cma_heap_named(default_cma, "cma", false, false);
+	if (ret)
+		return ret;
+
+	ret = __add_cma_heap_named(default_cma, "cma-uncached", true, false);
+	if (ret)
+		return ret;
+
+	if (below_4g) {
+		ret = __add_cma_heap_named(default_cma, "cma-dma32", false, true);
+		if (ret)
+			return ret;
+
+		ret = __add_cma_heap_named(default_cma, "cma-uncached-dma32", true, true);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
 }
 module_init(add_default_cma_heap);
 MODULE_DESCRIPTION("DMA-BUF CMA Heap");
