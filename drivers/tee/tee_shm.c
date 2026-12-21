@@ -550,14 +550,10 @@ EXPORT_SYMBOL_GPL(tee_shm_get_va);
  */
 int tee_shm_get_pa(struct tee_shm *shm, size_t offs, phys_addr_t *pa)
 {
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-#if 0	//optee: remove registered shm argument size check
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
+#if !defined(CONFIG_SYNO_LSP_RTD1619B)
 	if (offs >= shm->size)
 		return -EINVAL;
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-#endif
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
+#endif /* !CONFIG_SYNO_LSP_RTD1619B */
 	if (pa)
 		*pa = shm->paddr + offs;
 	return 0;

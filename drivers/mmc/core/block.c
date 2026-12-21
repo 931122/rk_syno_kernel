@@ -829,12 +829,10 @@ static int mmc_blk_ioctl(struct block_device *bdev, fmode_t mode,
 		ret = mmc_blk_ioctl_multi_cmd(md,
 					(struct mmc_ioc_multi_cmd __user *)arg,
 					NULL);
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-
 		mmc_blk_put(md);
 		return ret;
 
-#if defined(CONFIG_MMC_REALTEK_RTD13XX)
+#if defined(CONFIG_SYNO_LSP_RTD1619B) && defined(CONFIG_MMC_REALTEK_RTD13XX)
 	case MMCERASE:
 		ret = mmc_blk_check_blkdev(bdev);
 		if (ret)
@@ -865,13 +863,9 @@ static int mmc_blk_ioctl(struct block_device *bdev, fmode_t mode,
 			return -EFAULT;
 
 		euda_gpp_setting(paras.size, paras.type, paras.gpp_num, paras.euda_start_addr, paras.euda_size);
-
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
 		mmc_blk_put(md);
 		return ret;
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-#endif
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
+#endif /* CONFIG_SYNO_LSP_RTD1619B && CONFIG_MMC_REALTEK_RTD13XX */
 	default:
 		return -EINVAL;
 	}
@@ -907,13 +901,9 @@ static int mmc_blk_part_switch_pre(struct mmc_card *card,
 			if (ret)
 				return ret;
 		}
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-#ifndef CONFIG_ARCH_REALTEK
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
+#if !defined(CONFIG_SYNO_LSP_RTD1619B) || !defined(CONFIG_ARCH_REALTEK)
 		mmc_retune_pause(card->host);
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
 #endif
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
 	}
 
 	return ret;
@@ -925,13 +915,9 @@ static int mmc_blk_part_switch_post(struct mmc_card *card,
 	int ret = 0;
 
 	if (part_type == EXT_CSD_PART_CONFIG_ACC_RPMB) {
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-#ifndef CONFIG_ARCH_REALTEK
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
+#if !defined(CONFIG_SYNO_LSP_RTD1619B) || !defined(CONFIG_ARCH_REALTEK)
 		mmc_retune_unpause(card->host);
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
 #endif
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
 		if (card->reenable_cmdq && !card->ext_csd.cmdq_en)
 			ret = mmc_cmdq_enable(card);
 	}

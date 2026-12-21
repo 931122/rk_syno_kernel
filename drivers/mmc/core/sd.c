@@ -1329,22 +1329,17 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 	int err;
 
 	err = _mmc_sd_resume(host);
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-
-#ifdef CONFIG_MMC_RTK_SDMMC
+#if defined(CONFIG_SYNO_LSP_RTD1619B) && defined(CONFIG_MMC_RTK_SDMMC)
 	if (err && err != -ENOMEDIUM) {
 		mmc_runtime_resume_flag = 1;
 		pr_err("%s: error %d doing runtime resume\n",
 			mmc_hostname(host), err);
 	}
 #else
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
 	if (err && err != -ENOMEDIUM)
 		pr_err("%s: error %d doing runtime resume\n",
 			mmc_hostname(host), err);
-#if defined(CONFIG_SYNO_LSP_RTD1619B)
-#endif /* CONFIG_MMC_RTK_SDMMC */
-#endif /* CONFIG_SYNO_LSP_RTD1619B */
+#endif /* CONFIG_SYNO_LSP_RTD1619B && CONFIG_MMC_RTK_SDMMC */
 
 	return 0;
 }
