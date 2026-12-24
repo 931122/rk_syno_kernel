@@ -131,7 +131,8 @@
 		     &gmac1m1_clkinout>;
 
 	tx_delay = <0x4f>;
-	rx_delay = <0x2d>;
+	/* Centered in measured RGMII RX eye (0x00..0x2a = 0 CRC err; 0x2d sits on cliff edge) */
+	rx_delay = <0x16>;
 
 	phy-handle = <&rgmii_phy1>;
 	status = "okay";
@@ -193,8 +194,8 @@
 };
 
 &sdhci {
-	mmc-hs400-1_8v;
-	mmc-hs400-enhanced-strobe;
+	/* HS200 matches ImmortalWrt and eliminates 8GTF4R eMMC cache flush timeout (-110) */
+	mmc-hs200-1_8v;
 };
 
 &spi1 {
