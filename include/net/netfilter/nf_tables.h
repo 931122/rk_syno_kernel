@@ -11,6 +11,8 @@
 #include <linux/u64_stats_sync.h>
 #include <linux/rhashtable.h>
 #include <net/netfilter/nf_flow_table.h>
+#include <net/netns/generic.h>
+#include <net/netns/nftables.h>
 #include <net/netlink.h>
 #include <net/flow_offload.h>
 
@@ -1308,9 +1310,16 @@ void nft_trace_notify(struct nft_traceinfo *info);
  * it is set inactive in the next generation. After committing the ruleset,
  * the objects are removed.
  */
+extern unsigned int nf_tables_net_id;
+
+static inline struct netns_nftables *nft_pernet(const struct net *net)
+{
+	return net_generic(net, nf_tables_net_id);
+}
+
 static inline unsigned int nft_gencursor_next(const struct net *net)
 {
-	return net->nft.gencursor + 1 == 1 ? 1 : 0;
+	return nft_pernet(net)->gencursor + 1 == 1 ? 1 : 0;
 }
 
 static inline u8 nft_genmask_next(const struct net *net)
@@ -1321,7 +1330,7 @@ static inline u8 nft_genmask_next(const struct net *net)
 static inline u8 nft_genmask_cur(const struct net *net)
 {
 	/* Use READ_ONCE() to prevent refetching the value for atomicity */
-	return 1 << READ_ONCE(net->nft.gencursor);
+	return 1 << READ_ONCE(nft_pernet(net)->gencursor);
 }
 
 #define NFT_GENMASK_ANY		((1 << 0) | (1 << 1))

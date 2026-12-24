@@ -86,9 +86,15 @@ nf_socket_get_sock_v6(struct net *net, struct sk_buff *skb, int doff,
 		return inet6_lookup(net, &tcp_hashinfo, skb, doff,
 				    saddr, sport, daddr, dport,
 				    in->ifindex);
-	case IPPROTO_UDP:
-		return udp6_lib_lookup(net, saddr, sport, daddr, dport,
-				       in->ifindex);
+	case IPPROTO_UDP: {
+		struct sock *sk;
+
+		sk = __udp6_lib_lookup(net, saddr, sport, daddr, dport,
+				       in->ifindex, 0, &udp_table, NULL);
+		if (sk && !refcount_inc_not_zero(&sk->sk_refcnt))
+			sk = NULL;
+		return sk;
+	}
 	}
 
 	return NULL;

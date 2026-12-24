@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 
 #include <linux/module.h>
+#include <linux/slab.h>
+#include <linux/mutex.h>
 #include <linux/netfilter/nf_tables.h>
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_tables.h>
@@ -75,14 +77,79 @@ static const struct nft_chain_type nft_chain_nat_ipv6 = {
 #endif
 
 #ifdef CONFIG_NF_TABLES_INET
+/*
+ * Register inet NAT chains via exported IPv4/IPv6 NAT hook helpers so
+ * nft_chain_nat.ko stays compatible with stock DSM nf_nat.ko builds that
+ * were compiled without CONFIG_NF_TABLES_INET.
+ */
+struct nft_inet_nat_ops {
+	struct list_head list;
+	struct net *net;
+	const struct nf_hook_ops *orig;
+	struct nf_hook_ops v4;
+	struct nf_hook_ops v6;
+};
+
+static DEFINE_MUTEX(nft_inet_nat_lock);
+static LIST_HEAD(nft_inet_nat_list);
+
 static int nft_nat_inet_reg(struct net *net, const struct nf_hook_ops *ops)
 {
-	return nf_nat_inet_register_fn(net, ops);
+	struct nft_inet_nat_ops *entry;
+	int ret;
+
+	if (WARN_ON_ONCE(ops->pf != NFPROTO_INET))
+		return -EINVAL;
+
+	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
+	if (!entry)
+		return -ENOMEM;
+
+	entry->net = net;
+	entry->orig = ops;
+	entry->v4 = *ops;
+	entry->v4.pf = NFPROTO_IPV4;
+	entry->v6 = *ops;
+	entry->v6.pf = NFPROTO_IPV6;
+
+	ret = nf_nat_ipv6_register_fn(net, &entry->v6);
+	if (ret) {
+		kfree(entry);
+		return ret;
+	}
+
+	ret = nf_nat_ipv4_register_fn(net, &entry->v4);
+	if (ret) {
+		nf_nat_ipv6_unregister_fn(net, &entry->v6);
+		kfree(entry);
+		return ret;
+	}
+
+	mutex_lock(&nft_inet_nat_lock);
+	list_add_tail(&entry->list, &nft_inet_nat_list);
+	mutex_unlock(&nft_inet_nat_lock);
+	return 0;
 }
 
 static void nft_nat_inet_unreg(struct net *net, const struct nf_hook_ops *ops)
 {
-	nf_nat_inet_unregister_fn(net, ops);
+	struct nft_inet_nat_ops *entry = NULL, *cur;
+
+	mutex_lock(&nft_inet_nat_lock);
+	list_for_each_entry(cur, &nft_inet_nat_list, list) {
+		if (cur->net == net && cur->orig == ops) {
+			list_del(&cur->list);
+			entry = cur;
+			break;
+		}
+	}
+	mutex_unlock(&nft_inet_nat_lock);
+
+	if (entry) {
+		nf_nat_ipv4_unregister_fn(net, &entry->v4);
+		nf_nat_ipv6_unregister_fn(net, &entry->v6);
+		kfree(entry);
+	}
 }
 
 static const struct nft_chain_type nft_chain_nat_inet = {

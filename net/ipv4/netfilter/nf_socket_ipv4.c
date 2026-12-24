@@ -74,9 +74,15 @@ nf_socket_get_sock_v4(struct net *net, struct sk_buff *skb, const int doff,
 		return inet_lookup(net, &tcp_hashinfo, skb, doff,
 				   saddr, sport, daddr, dport,
 				   in->ifindex);
-	case IPPROTO_UDP:
-		return udp4_lib_lookup(net, saddr, sport, daddr, dport,
-				       in->ifindex);
+	case IPPROTO_UDP: {
+		struct sock *sk;
+
+		sk = __udp4_lib_lookup(net, saddr, sport, daddr, dport,
+				       in->ifindex, 0, &udp_table, NULL);
+		if (sk && !refcount_inc_not_zero(&sk->sk_refcnt))
+			sk = NULL;
+		return sk;
+	}
 	}
 	return NULL;
 }
